@@ -1,0 +1,153 @@
+### Register buyer
+POST http://localhost:8080/auth/register
+Content-Type: application/json
+
+{
+  "email": "buyer@test.ru",
+  "password": "123456",
+  "name": "Анна Иванова",
+  "role": "Buyer"
+}
+
+### Register master
+POST http://localhost:8080/auth/register
+Content-Type: application/json
+
+{
+  "email": "master111@test.ru",
+  "password": "123456",
+  "name": "Михаил Петров",
+  "role": "Master",
+  "categories": ["Украшения", "Декор"]
+}
+
+### Login buyer
+POST http://localhost:8080/auth/login
+Content-Type: application/json
+
+{
+  "email": "buyer@test.ru",
+  "password": "123456"
+}
+
+> {%
+    client.global.set("buyerToken", response.body.token);
+    client.global.set("buyerId", response.body.user.id);
+%}
+
+### Login master
+POST http://localhost:8080/auth/login
+Content-Type: application/json
+
+{
+  "email": "master111@test.ru",
+  "password": "123456"
+}
+
+> {%
+    client.global.set("masterToken", response.body.token);
+    client.global.set("masterId", response.body.user.id);
+%}
+
+### Me (buyer)
+GET http://localhost:8080/me
+Authorization: Bearer {{buyerToken}}
+
+### Me (master)
+GET http://localhost:8080/me
+Authorization: Bearer {{masterToken}}
+
+### Создать товар (мастер)
+POST http://localhost:8080/products
+Authorization: Bearer {{masterToken}}
+Content-Type: application/json
+
+{
+  "name": "Серьги ручной работы",
+  "price": 2500,
+  "imageUrl": "https://images.unsplash.com/photo-1535632787350-4e68ef0ac584?w=400",
+  "description": "Серебро, гипоаллергенно",
+  "category": "Украшения"
+}
+
+### Создать ещё товар (мастер)
+POST http://localhost:8080/products
+Authorization: Bearer {{masterToken}}
+Content-Type: application/json
+
+{
+  "name": "Деревянная шкатулка",
+  "price": 1800,
+  "imageUrl": "https://images.unsplash.com/photo-1524634126442-357e0eac3c14?w=400",
+  "description": "Массив дуба, ручная резьба",
+  "category": "Декор"
+}
+
+### Лента товаров (покупатель)
+GET http://localhost:8080/products
+Authorization: Bearer {{buyerToken}}
+
+### Мои товары (мастер)
+GET http://localhost:8080/products/mine
+Authorization: Bearer {{masterToken}}
+
+### В избранное (покупатель)
+POST http://localhost:8080/products/1/favorite
+Authorization: Bearer {{buyerToken}}
+
+### Избранное (покупатель)
+GET http://localhost:8080/products/favorites
+Authorization: Bearer {{buyerToken}}
+
+### Создать заказ (покупатель)
+POST http://localhost:8080/orders
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{
+  "title": "Серьги в подарок",
+  "category": "Украшения",
+  "description": "Хочу серебряные с зелёным камнем",
+  "budget": 3000,
+  "deadline": "2026-05-25"
+}
+
+### Мои заказы (покупатель)
+GET http://localhost:8080/orders/mine
+Authorization: Bearer {{buyerToken}}
+
+### Лента заявок (мастер)
+GET http://localhost:8080/orders/feed
+Authorization: Bearer {{masterToken}}
+
+### Мастер откликается на заказ → создаётся чат
+POST http://localhost:8080/orders/1/respond
+Authorization: Bearer {{masterToken}}
+
+> {% client.global.set("chatId", response.body.chatId); %}
+
+### Мастер пишет в чат
+POST http://localhost:8080/chats/{{chatId}}/messages
+Authorization: Bearer {{masterToken}}
+Content-Type: application/json
+
+{ "text": "Здравствуйте, могу взять заказ" }
+
+### Покупатель забирает сообщения (после long-poll вернётся сразу, т.к. afterId не задан)
+GET http://localhost:8080/chats/{{chatId}}/messages
+Authorization: Bearer {{buyerToken}}
+
+### Покупатель отвечает
+POST http://localhost:8080/chats/{{chatId}}/messages
+Authorization: Bearer {{buyerToken}}
+Content-Type: application/json
+
+{ "text": "Отлично! Когда сможете начать?" }
+
+### Список чатов (покупатель)
+GET http://localhost:8080/chats
+Authorization: Bearer {{buyerToken}}
+
+### Список чатов (мастер)
+GET http://localhost:8080/chats
+Authorization: Bearer {{masterToken}}

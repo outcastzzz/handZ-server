@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: handz-db
+    environment:
+      POSTGRES_DB: handz
+      POSTGRES_USER: handz
+      POSTGRES_PASSWORD: handz_pass
+    ports:
+      - "5432:5432"
+    volumes:
+      - handz_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U handz -d handz"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  app:
+    build: .
+    container_name: handz-app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/handz
+      DB_USER: handz
+      DB_PASSWORD: handz_pass
+      JWT_SECRET: change-me-on-prod-please-very-long-secret-key-string
+      JWT_ISSUER: handz
+      JWT_AUDIENCE: handz-app
+    ports:
+      - "8080:8080"
+
+volumes:
+  handz_pgdata:
