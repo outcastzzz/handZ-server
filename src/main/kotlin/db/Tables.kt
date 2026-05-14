@@ -84,4 +84,13 @@ object Tables {
         val status = varchar("status", 32)
         val createdAt = timestamp("created_at")
     }
+
+    object Responses : LongIdTable("responses") {
+        val orderId = reference("order_id", Orders, onDelete = ReferenceOption.CASCADE)
+        val masterId = reference("master_id", Users, onDelete = ReferenceOption.CASCADE)
+        val chatId = reference("chat_id", Chats, onDelete = ReferenceOption.CASCADE)
+        val createdAt = timestamp("created_at")
+
+        init { uniqueIndex(orderId, masterId) }
+    }
 }

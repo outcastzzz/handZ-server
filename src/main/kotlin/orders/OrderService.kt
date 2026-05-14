@@ -5,6 +5,8 @@ import ru.handz.config.DatabaseFactory.dbQuery
 import ru.handz.db.Tables
 import org.jetbrains.exposed.sql.*
 import org.jetbrains.exposed.sql.SqlExpressionBuilder.eq
+import ru.handz.chats.ChatService
+import ru.handz.response.ResponseDto
 import java.time.Instant
 
 object OrderService {
@@ -21,22 +23,31 @@ object OrderService {
     }
 
     suspend fun feedForMaster(masterId: Long): List<OrderDto> = dbQuery {
-        val cats = Tables.UserCategories
+        val masterCategories = Tables.UserCategories
             .select(Tables.UserCategories.category)
             .where { Tables.UserCategories.userId eq masterId }
             .map { it[Tables.UserCategories.category] }
 
-        if (cats.isEmpty()) return@dbQuery emptyList()
+        if (masterCategories.isEmpty()) return@dbQuery emptyList()
 
-        (Tables.Orders innerJoin Tables.Users)
+        // ID заказов где этот мастер уже откликался
+        val respondedIds = Tables.Responses
+            .select(Tables.Responses.orderId)
+            .where { Tables.Responses.masterId eq masterId }
+            .map { it[Tables.Responses.orderId].value }
+
+        val rows = (Tables.Orders innerJoin Tables.Users)
             .selectAll()
             .where {
-                (Tables.Orders.category inList cats) and
-                        (Tables.Orders.status inList activeStatuses) and
-                        (Tables.Orders.authorId neq masterId)
+                (Tables.Orders.authorId neq masterId) and
+                        (Tables.Orders.category inList masterCategories) and
+                        (Tables.Orders.status eq "SearchingMaster") and
+                        (Tables.Orders.id notInList respondedIds)
             }
             .orderBy(Tables.Orders.createdAt to SortOrder.DESC)
-            .map { it.toDto() }
+            .toList()
+
+        rows.map { row -> row.toDto() }
     }
 
     suspend fun create(authorId: Long, req: CreateOrderRequest): OrderDto {
@@ -90,19 +101,78 @@ object OrderService {
 
     /** Мастер откликается на заявку → получаем/создаём чат с автором + увеличиваем счётчик откликов */
     suspend fun respond(orderId: Long, masterId: Long): Long = dbQuery {
-        val order = Tables.Orders.selectAll().where { Tables.Orders.id eq orderId }.singleOrNull()
-            ?: throw NoSuchElementException("order")
-        val authorId = order[Tables.Orders.authorId].value
-        require(authorId != masterId) { "can't respond to own order" }
+        // Уже откликался?
+        val existing = Tables.Responses.selectAll()
+            .where { (Tables.Responses.orderId eq orderId) and
+                    (Tables.Responses.masterId eq masterId) }
+            .singleOrNull()
+        if (existing != null) return@dbQuery existing[Tables.Responses.chatId].value
+
+        // Проверка: заказ существует и это не свой
+        val authorId = Tables.Orders.selectAll()
+            .where { Tables.Orders.id eq orderId }
+            .singleOrNull()
+            ?.get(Tables.Orders.authorId)?.value
+            ?: throw NoSuchElementException("order not found")
+        require(authorId != masterId) { "cannot respond to own order" }
+
+        // Чат с автором заказа (используем ту же логику что в /chats/with/{userId})
+        val chatId = ChatService.getOrCreateChat(authorId, masterId)
+
+        Tables.Responses.insert {
+            it[Tables.Responses.orderId] = orderId
+            it[Tables.Responses.masterId] = masterId
+            it[Tables.Responses.chatId] = chatId
+            it[createdAt] = Instant.now()
+        }
 
         Tables.Orders.update({ Tables.Orders.id eq orderId }) {
             with(SqlExpressionBuilder) {
-                it[responsesCount] = Tables.Orders.responsesCount + 1
+                it.update(responsesCount, responsesCount + 1)
             }
-            if (order[Tables.Orders.status] == "SearchingMaster") it[status] = "HasResponses"
         }
 
-        ru.handz.chats.ChatService.getOrCreateChatBlocking(authorId, masterId)
+        chatId
+    }
+
+
+    suspend fun listResponses(orderId: Long, requesterId: Long): List<ResponseDto> = dbQuery {
+        val authorId = Tables.Orders.selectAll()
+            .where { Tables.Orders.id eq orderId }
+            .singleOrNull()
+            ?.get(Tables.Orders.authorId)?.value
+            ?: throw NoSuchElementException("order not found")
+        require(authorId == requesterId) { "only author can view responses" }
+
+        Tables.Responses
+            .join(Tables.Users, JoinType.INNER,
+                onColumn = Tables.Responses.masterId,
+                otherColumn = Tables.Users.id)
+            .selectAll()
+            .where { Tables.Responses.orderId eq orderId }
+            .orderBy(Tables.Responses.createdAt to SortOrder.DESC)
+            .map { row ->
+                val mid = row[Tables.Responses.masterId].value
+                val (avg, cnt) = computeMasterRating(mid)
+                ResponseDto(
+                    id = row[Tables.Responses.id].value,
+                    orderId = row[Tables.Responses.orderId].value,
+                    masterId = mid,
+                    masterName = row[Tables.Users.name],
+                    masterRating = avg,
+                    masterReviewsCount = cnt,
+                    chatId = row[Tables.Responses.chatId].value,
+                    createdAt = row[Tables.Responses.createdAt].toString()
+                )
+            }
+    }
+
+    private fun computeMasterRating(masterId: Long): Pair<Float, Int> {
+        val ratings = Tables.Reviews
+            .select(Tables.Reviews.rating)
+            .where { Tables.Reviews.masterId eq masterId }
+            .map { it[Tables.Reviews.rating] }
+        return (if (ratings.isEmpty()) 0f else ratings.average().toFloat()) to ratings.size
     }
 
     private suspend fun getById(id: Long): OrderDto = dbQuery {
@@ -113,7 +183,7 @@ object OrderService {
             .toDto()
     }
 
-    private fun ResultRow.toDto() = OrderDto(
+    private fun ResultRow.toDto(hasRespondedByMe: Boolean = false) = OrderDto(
         id = this[Tables.Orders.id].value,
         title = this[Tables.Orders.title],
         category = this[Tables.Orders.category],
@@ -124,6 +194,7 @@ object OrderService {
         responsesCount = this[Tables.Orders.responsesCount],
         createdAt = this[Tables.Orders.createdAt].toString(),
         authorId = this[Tables.Orders.authorId].value,
-        authorName = this[Tables.Users.name]
+        authorName = this[Tables.Users.name],
+        hasRespondedByMe = hasRespondedByMe,
     )
 }

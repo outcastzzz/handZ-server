@@ -17,7 +17,8 @@ data class OrderDto(
     val responsesCount: Int,
     val createdAt: String,
     val authorId: Long,
-    val authorName: String
+    val authorName: String,
+    val hasRespondedByMe: Boolean = false
 )
 
 @Serializable
