@@ -31,6 +31,7 @@ object DatabaseFactory {
                 Tables.Orders,
                 Tables.Chats, Tables.Messages,
                 Tables.Reviews, Tables.Purchases,
+                Tables.Responses,
             )
         }
     }
